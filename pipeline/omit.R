@@ -1,0 +1,17 @@
+source('../code/models/sets.R')
+s=read.csv('MEN/samples.csv')
+a=read.csv('MEN/counts.csv',na.strings='')
+g=factor(s$group,levels=c('D0','D1+D2','D3','D5'))
+x=DGEList(as.matrix(a[,s$mouse]),group=g)
+keep=filterByExpr(x,group=g)
+y=calcNormFactors(x[keep,,keep.lib.sizes=TRUE])
+genes=a$gene[keep];d=model.matrix(~g+factor(s$array))
+z=estimateDisp(y,d,robust=TRUE)
+omit=list()
+for(k in c('interferon','oxidative_defense')){
+ i=which(genes%in%sets[[k]])
+ for(j in i)omit[[paste(k,genes[j],sep='_minus_')]]=setdiff(i,j)
+}
+r=fry(z,omit,design=d,contrast=3)
+print(r[,1:3])
+write.csv(r,'leave_one_gene_out.csv')

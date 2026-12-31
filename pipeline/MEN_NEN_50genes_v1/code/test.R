@@ -1,0 +1,17 @@
+library(edgeR)
+a=read.csv("counts.csv",na.strings="")
+n=names(a)[-(1:2)]
+mouse=factor(sub("_.*","",n));type=factor(sub(".*_","",n),levels=c("NEN","MEN"))
+stopifnot(all(table(mouse,type)==1))
+des=model.matrix(~mouse+type)
+x=DGEList(as.matrix(a[,n]),group=type)
+keep=filterByExpr(x,group=type)
+y=calcNormFactors(x[keep,,keep.lib.sizes=TRUE])
+fit=glmQLFit(estimateDisp(y,des,robust=TRUE),des,robust=TRUE)
+res=glmQLFTest(fit,coef=ncol(des))$table
+z=cbind(a[keep,1:2],res,genome_FDR=p.adjust(res$PValue,"BH"))
+print(nrow(z))
+z=subset(z,gene%in%scan('genes.txt',what='',quiet=TRUE)&!gene%in%c('Dcn','Aebp1','Wnt5a','C3','Gas6','Fmo2','Bcam'))
+z$panel_FDR=p.adjust(z$PValue,"BH",n=43)
+write.csv(z[order(z$PValue),],"tested.csv",row.names=FALSE)
+capture.output(sessionInfo(),file="environment.txt")

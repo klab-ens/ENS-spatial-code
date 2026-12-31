@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.Rhistory
+.RData
+/inputs/
+/results/
+*.zip
+/spatial-inputs/
+/slides/
+/fastq/
+/work/
+.DS_Store

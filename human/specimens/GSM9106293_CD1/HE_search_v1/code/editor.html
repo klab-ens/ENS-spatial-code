@@ -1,0 +1,114 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>CD1 · Human ileum | Ganglion review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef3f6;color:#152d40;font:15px system-ui}header,section{display:flex;gap:7px;align-items:center;flex-wrap:wrap;padding:10px}header{background:#102b40;color:white}header b{margin-right:auto}button,select,.file{border:1px solid #b9c9d6;padding:8px 10px;border-radius:6px;background:white;color:#16344b;font:inherit;cursor:pointer}button:hover,.file:hover{background:#d5f2ff}button.on,#save{background:#006970;color:white}button:disabled{opacity:.45}main{display:grid;grid-template-columns:minmax(0,1fr) 325px;gap:10px;margin:10px}aside,article{background:white;border-radius:10px;overflow:hidden}aside{padding:14px}h3{margin:8px 0}canvas{display:block;width:100%;touch-action:none;background:#233647;cursor:crosshair}#view{height:clamp(420px,73vh,1100px)}#mini{width:125px;margin:auto}#genes{display:grid;grid-template-columns:1fr 1fr;font-size:14px}#genes label{padding:3px}input{accent-color:#006970}input[type=number]{width:66px;padding:6px;font:inherit}small{color:#486078}#msg{padding:10px;font-weight:600}#coverage{color:#963a00}hr{border:0;border-top:1px solid #ddd} @media(max-width:850px){main{display:block}#view{height:55vh}aside{margin-top:10px}}
+</style>
+<header><b>HUMAN ILEUM &nbsp; / &nbsp; CD1 &nbsp; · &nbsp; GSM9106293</b><span id="progress"></span><label class=file>Load review<input hidden type=file id=loadFile accept=".geojson,.json"></label><button id=save>Export GeoJSON</button></header>
+<main><article>
+<section><button id=prev>‹</button><select id=list></select><button id=next>›</button><button id=accept>Accept</button><button id=reject>Reject</button><button id=pending>Pending</button><button id=undo>Undo</button></section>
+<canvas id=view></canvas>
+<section><button id=edit>Edit</button><button id=pan>Pan</button><button id=draw>Redraw</button><button id=finish>Finish</button><button id=cancel>Cancel</button><button id=reset>Restore outline</button><button id=minus>−</button><button id=plus>+</button><button id=fit>Center</button><button id=all>Whole section</button></section>
+<div id=msg></div></article>
+<aside><div style="display:flex;gap:10px"><canvas id=mini width=240 height=300></canvas><div><h3 id=title></h3><div id=prior></div><p id=coverage></p></div></div>
+<hr><h3>RNA shift · this ROI only</h3>
+X <input id=dx type=number step=0.5> Y <input id=dy type=number step=0.5> µm
+<p><small>+X right · +Y down. The image and outline stay fixed. Arrow keys move RNA 1 µm.</small></p>
+<button id=zero>Published</button> <button id=test>Test shift</button>
+<hr><label><input type=checkbox id=rna checked>Native 2 µm RNA</label> <label><input type=checkbox id=outline checked>Outline</label>
+<p><label><input type=checkbox id=neighbors checked>Nearby ROIs</label> <label><input type=checkbox id=edge checked>Array edge</label></p>
+<div id=genes></div><small>Circles, triangles and squares distinguish marker groups. One symbol per gene and position. Symbols can overlap. Toggle individual genes to isolate them.</small>
+<p><label>Symbol size <input type=range min=2 max=10 value=4 id=size></label></p>
+<hr><small>Drag a handle to edit. Click a line to insert a vertex. Right-click a handle to remove it. Redraw by clicking successive points, then Finish. Scroll to zoom. Click the overview to navigate. Export before closing.</small>
+</aside></main>
+<script id=payload type=application/json>DATAHERE</script>
+<script>
+const $=id=>document.getElementById(id),D=JSON.parse($('payload').textContent),copy=o=>JSON.parse(JSON.stringify(o)),V=$('view'),ctx=V.getContext('2d'),photo=new Image(),W=4792,H=6000;
+let states=D.roi.map(r=>({p:copy(r.poly),x:0,y:0,status:'Pending'})),hist=states.map(()=>[]),i=0,mode='edit',draft=[],drag=null,cx,cy,z,dirty=false;
+const S=()=>states[i],R=()=>D.roi[i],pt=([x,y])=>[(x-cx)*z+V.width/2,(y-cy)*z+V.height/2],world=([x,y])=>[(x-V.width/2)/z+cx,(y-V.height/2)/z+cy],dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+const mouse=e=>{let b=V.getBoundingClientRect();return [(e.clientX-b.left)*V.width/b.width,(e.clientY-b.top)*V.height/b.height]};
+function valid(p){
+ if(p.length<3||p.some(a=>a.length!==2||!a.every(Number.isFinite)||a[0]<0||a[1]<0||a[0]>W||a[1]>H))return false;
+ const side=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+ let area=0,n=p.length;
+ for(let j=0;j<n;j++){let a=p[j],b=p[(j+1)%n];if(dist(a,b)<.01)return false;area+=side([0,0],a,b);
+ for(let k=j+2;k<n;k++){if(!j&&k===n-1)continue;let c=p[k],d=p[(k+1)%n];
+ if([0,1].some(l=>Math.max(a[l],b[l])<Math.min(c[l],d[l])||Math.max(c[l],d[l])<Math.min(a[l],b[l])))continue;
+ if(side(a,b,c)*side(a,b,d)<=0&&side(c,d,a)*side(c,d,b)<=0)return false}}
+ return Math.abs(area)>1;
+}
+function push(){hist[i].push(copy(S()));dirty=true}
+function shift(x,y){if(!Number.isFinite(x+y))return;push();Object.assign(S(),{x,y});refresh()}
+function setMode(m){mode=m;draft=[];drag=null;refresh()}
+function select(j){if(draft.length&&!confirm('Discard unfinished drawing?')){refresh();return}i=(j+states.length)%states.length;focusROI();setMode('edit')}
+function focusROI(){let xs=S().p.map(a=>a[0]),ys=S().p.map(a=>a[1]);cx=(Math.min(...xs)+Math.max(...xs))/2;cy=(Math.min(...ys)+Math.max(...ys))/2;z=Math.min(V.width,V.height)/Math.max(280,Math.max(...xs)-Math.min(...xs)+105,Math.max(...ys)-Math.min(...ys)+105)}
+function zoom(f,a=[V.width/2,V.height/2]){let b=world(a);z=Math.min(35,Math.max(.035,z*f));let c=world(a);cx+=b[0]-c[0];cy+=b[1]-c[1];paint()}
+function refresh(){
+ $('list').innerHTML=states.map((s,j)=>'<option value="'+j+'">'+D.roi[j].id+' · '+s.status+'</option>').join('');$('list').value=i;
+ $('title').textContent=R().id;$('prior').textContent=(i>=18?'RNA follow-up':'H&E first')+(R().prior?' · field '+R().prior:'');
+ $('progress').textContent=states.filter(s=>s.status!=='Pending').length+' / '+states.length+' reviewed';
+ $('coverage').textContent=R().coverage+'% of initial outline on array';
+ $('dx').value=S().x;$('dy').value=S().y;$('test').disabled=!R().test;
+ $('test').textContent=R().test?'Test '+R().test.join(', '):'No prior test';
+ for(let m of ['edit','pan','draw'])$(m).className=m===mode?'on':'';
+ for(let m of ['accept','reject','pending'])$(m).className=S().status.toLowerCase()===m?'on':'';
+ $('finish').disabled=$('cancel').disabled=mode!=='draw';$('undo').disabled=!draft.length&&!hist[i].length;
+ $('msg').textContent=mode==='draw'?'Click around the new boundary, then Finish. '+draft.length+' vertices.':R().id+'  ·  '+S().status+'  ·  RNA shift ('+S().x+', '+S().y+') µm';
+ paint()
+}
+const symbols=['●','▲','■'],group=j=>j<4?0:j<7?1:2;
+function paint(){
+ if(!photo.naturalWidth)return;
+ const c=ctx;c.clearRect(0,0,V.width,V.height);c.drawImage(photo,...pt([0,0]),W*z,H*z);
+ function line(p,col,width,close=true){if(!p.length)return;c.beginPath();p.forEach((a,k)=>k?c.lineTo(...pt(a)):c.moveTo(...pt(a)));if(close)c.closePath();c.lineWidth=width;c.strokeStyle=col;c.stroke()}
+ if($('edge').checked){c.setLineDash([10,6]);line(D.edge.map(([x,y])=>[x+S().x/D.um,y+S().y/D.um]),'#131b28',5);line(D.edge.map(([x,y])=>[x+S().x/D.um,y+S().y/D.um]),'white',2);c.setLineDash([])}
+ if($('neighbors').checked)states.forEach((s,j)=>{if(i!==j){line(s.p,'#112433',3);line(s.p,'white',1.5)}});
+ if($('rna').checked){let enabled=D.genes.map((g,j)=>$('g'+j).checked),r=+$('size').value;
+ for(let [x,y,j,n] of D.dots){if(!enabled[j])continue;let [u,v]=pt([x+S().x/D.um,y+S().y/D.um]);if(u<0||v<0||u>V.width||v>V.height)continue;
+ let t=group(j);c.beginPath();if(t===0)c.arc(u,v,r,0,7);else if(t===1){c.moveTo(u,v-r*1.3);c.lineTo(u-r,v+r);c.lineTo(u+r,v+r);c.closePath()}else c.rect(u-r,v-r,r*2,r*2);
+ c.fillStyle=['#fff044','#00f6ff','white'][t];c.strokeStyle='black';c.lineWidth=1.2;c.fill();c.stroke()}}
+ if($('outline').checked||mode==='draw'){let p=mode==='draw'?draft:S().p;line(p,'#101923',5,mode!=='draw');line(p,'#fff856',2.4,mode!=='draw');
+ if(mode!=='pan')for(let a of p){c.beginPath();c.arc(...pt(a),5,0,7);c.fillStyle='white';c.fill();c.strokeStyle='black';c.lineWidth=1.5;c.stroke()}}
+ let scale=[500,200,100,50,20,10,5].find(n=>n*z/D.um<V.width*.23)||5;
+ c.fillStyle='#112537ed';c.fillRect(8,V.height-41,scale*z/D.um+94,33);c.fillStyle='white';c.fillRect(18,V.height-26,scale*z/D.um,4);c.font='15px system-ui';c.fillText(scale+' µm',28+scale*z/D.um,V.height-19)
+ let m=$('mini').getContext('2d');m.drawImage(photo,0,0,240,300);m.beginPath();D.trace.forEach(([x,y])=>m.lineTo(x/20,y/20));m.strokeStyle='#14344b';m.stroke();states.forEach((s,j)=>{let [x,y]=s.p[0];m.fillStyle=j===i?'yellow':'white';m.beginPath();m.arc(x/20,y/20,j===i?6:2,0,7);m.fill();m.stroke()})
+}
+function near(a){return S().p.findIndex(p=>dist(pt(p),a)<11)}
+V.onpointerdown=e=>{
+ if(e.button!==0)return;let a=mouse(e),b=world(a);V.setPointerCapture(e.pointerId);
+ if(mode==='draw'){draft.push(b);refresh();return}
+ let k=near(a);
+ if(mode==='edit'&&$('outline').checked&&!e.shiftKey){
+ if(k<0){let p=S().p;for(let j=0;j<p.length;j++){let l=pt(p[j]),r=pt(p[(j+1)%p.length]);if(dist(l,a)+dist(r,a)-dist(l,r)<.65){push();p.splice(j+1,0,b);drag={k:j+1};refresh();return}}}
+ else{push();drag={k};return}}
+ drag={a,cx,cy}
+}
+V.onpointermove=e=>{if(!drag)return;let a=mouse(e);if(drag.a){cx=drag.cx-(a[0]-drag.a[0])/z;cy=drag.cy-(a[1]-drag.a[1])/z}else S().p[drag.k]=world(a);paint()}
+V.onpointerup=V.onpointercancel=()=>{if(drag&&!drag.a&&!valid(S().p)){states[i]=hist[i].pop();alert('Invalid outline. The previous shape was restored.')}drag=null;refresh()}
+V.oncontextmenu=e=>{e.preventDefault();let k=near(mouse(e));if(k>=0&&mode==='edit'&&S().p.length>3&&$('outline').checked){let p=copy(S().p);p.splice(k,1);if(valid(p)){push();S().p=p;refresh()}}}
+V.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.18:1/1.18,mouse(e))}
+$('mini').onclick=e=>{let b=e.target.getBoundingClientRect(),a=[(e.clientX-b.left)/b.width*W,(e.clientY-b.top)/b.height*H],ds=states.map(s=>Math.min(...s.p.map(q=>dist(q,a))));select(ds.indexOf(Math.min(...ds)))}
+$('list').onchange=e=>select(+e.target.value);$('next').onclick=()=>select(i+1);$('prev').onclick=()=>select(i-1);
+$('plus').onclick=()=>zoom(1.3);$('minus').onclick=()=>zoom(1/1.3);$('fit').onclick=()=>{focusROI();paint()};$('all').onclick=()=>{cx=W/2;cy=H/2;z=Math.min(V.width/W,V.height/H);paint()}
+for(let m of ['edit','draw','pan','cancel'])$(m).onclick=()=>{if(!draft.length||m==='cancel'||confirm('Discard drawing?'))setMode(m==='cancel'?'edit':m)}
+$('finish').onclick=()=>{if(!valid(draft))return alert('Use at least three points and avoid crossing edges.');push();S().p=copy(draft);$('outline').checked=true;setMode('edit')}
+$('reset').onclick=()=>{push();S().p=copy(R().poly);setMode('edit')}
+$('undo').onclick=()=>{if(draft.length)draft.pop();else if(hist[i].length)states[i]=hist[i].pop();refresh()}
+for(let t of ['Accept','Reject','Pending'])$(t.toLowerCase()).onclick=()=>{if(mode==='draw')return alert('Finish or cancel drawing first.');push();S().status=t;refresh()}
+$('zero').onclick=()=>shift(0,0);$('test').onclick=()=>shift(...R().test);
+$('dx').onchange=$('dy').onchange=()=>shift(+$('dx').value,+$('dy').value);
+document.onkeydown=e=>{if(['INPUT','SELECT'].includes(e.target.tagName))return;let d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(d){e.preventDefault();shift(S().x+d[0],S().y+d[1])}if(e.key==='Escape')setMode('edit')}
+$('genes').innerHTML=D.genes.map((g,j)=>'<label><input type=checkbox id=g'+j+' '+(j<7?'checked':'')+'>'+symbols[group(j)]+' '+g+'</label>').join('');
+document.querySelectorAll('input[type=checkbox],input[type=range]').forEach(el=>el.oninput=paint)
+function output(){return {type:'FeatureCollection',dataset:'GSE302569',sample:'GSM9106293',version:'CD1-HE-v1',coordinates:'H&E hires pixels, origin upper left, x right y down',registration:'Add dx_um,dy_um to RNA in image axes, independently per ROI',um_per_pixel:D.um,features:states.map((s,j)=>({type:'Feature',properties:{id:D.roi[j].id,source:j>=18?'RNA follow-up':'H&E first',prior_field:D.roi[j].prior,status:s.status,dx_um:s.x,dy_um:s.y,initial_coverage_pct:D.roi[j].coverage},geometry:{type:'Polygon',coordinates:[[...s.p,s.p[0]]]}}))}}
+function restore(o){
+ if(o.sample!=='GSM9106293'||o.version!=='CD1-HE-v1'||o.features.length!==states.length)throw Error('Wrong specimen or version');
+ let fresh=D.roi.map(r=>{let f=o.features.find(a=>a.properties.id===r.id),{status,dx_um:x,dy_um:y}=f.properties,p=f.geometry.coordinates[0];
+ if(f.geometry.type!=='Polygon'||f.geometry.coordinates.length!==1||dist(p[0],p[p.length-1])!==0||!valid(p.slice(0,-1))||!Number.isFinite(x+y)||!['Accept','Reject','Pending'].includes(status))throw Error('Invalid '+r.id);
+ return {p:p.slice(0,-1),x,y,status}});
+ states=fresh;hist=states.map(()=>[]);draft=[];dirty=false;select(i)
+}
+$('save').onclick=()=>{if(mode==='draw'||drag)return alert('Finish the current edit first.');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(output())],{type:'application/geo+json'}));a.download='CD1-HE-review-'+Date.now()+'.geojson';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);dirty=false}
+$('loadFile').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{if(!dirty||confirm('Replace unsaved edits?'))restore(JSON.parse(await f.text()))}catch(err){alert(err.message)}e.target.value=''}
+window.onbeforeunload=e=>{if(dirty||draft.length){e.preventDefault();e.returnValue=''}}
+function resize(){V.width=V.clientWidth;V.height=V.clientHeight;if(!z)focusROI();paint()}
+window.onresize=resize;photo.onload=resize;resize();refresh();photo.src='data:image/jpeg;base64,IMAGEHERE'
+</script></html>

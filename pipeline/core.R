@@ -1,0 +1,51 @@
+library(edgeR)
+s=read.csv('samples.csv')
+x=read.csv('counts.csv',na.strings='')
+pub=read.csv('published.csv',na.strings='')
+de=read.csv('all_tested.csv')
+panel=c('Dcn','Aebp1','Wnt5a','C3','Gas6','Fmo2','Bcam')
+g=factor(s$group,levels=c('D0','D1+D2','D3','D5'));block=factor(s$array)
+P=x$gene%in%panel
+B=x$feature_id%in%pub$feature_id
+C=x$feature_id%in%pub$feature_id[pub$age=='6mo+P21']
+sets=list(shared_nonpanel=C&!P,classification=P,published_nonpanel=B&!P,shared_all=C,published_all=B)
+y=DGEList(as.matrix(x[,s$mouse]),group=g)
+keep=filterByExpr(y,group=g)
+stopifnot(setequal(x$feature_id[keep],de$feature_id),sum(P)==7)
+y$samples$norm.factors=calcNormFactors(y[keep,,keep.lib.sizes=TRUE])$samples$norm.factors
+L=cpm(y,log=TRUE,prior.count=2)
+ab=cpm(y,normalized.lib.sizes=FALSE)
+perm=function(x)if(length(x)==1)matrix(x,1) else do.call(rbind,lapply(seq_along(x),function(i)cbind(x[i],perm(x[-i]))))
+idx=split(seq_len(nrow(s)),block)
+pr=lapply(idx,perm)
+z=expand.grid(lapply(pr,function(a)seq_len(nrow(a))))
+perms=matrix(0L,nrow(z),nrow(s))
+for(i in seq_along(idx))perms[,idx[[i]]]=pr[[i]][z[,i],]
+stopifnot(nrow(perms)==1152,all(perms[1,]==seq_len(nrow(s))))
+h=function(m)tcrossprod(qr.Q(qr(m)))
+H0=h(model.matrix(~block))
+H=lapply(seq_len(nrow(perms)),function(i)h(model.matrix(~block+g[perms[i,]]))-H0)
+test=function(Y){
+ K=crossprod(Y)
+ t=sapply(H,function(a)sum(a*K))
+ c(partial_R2=t[1]/sum((diag(nrow(s))-H0)*K),p=sum(t>=t[1]-1e-9)/length(t))
+}
+res=do.call(rbind,lapply(names(sets),function(k){
+ i=sets[[k]];Z=L[i,,drop=FALSE];Z=Z-rowMeans(Z)
+ t=test(Z);u=test(rbind(colMeans(Z)))
+ data.frame(set=k,genes=sum(i),detected=sum(rowSums(y$counts[i,])>0),passed_filter=sum(i&keep),profile_R2=t[1],profile_P=t[2],score_P=u[2],score_D0=mean(Z[,g=='D0']),score_early=mean(Z[,g=='D1+D2']),score_D5=mean(Z[,g=='D5']),score_D3=mean(Z[,g=='D3']),row.names=NULL)
+}))
+res$profile_BH=p.adjust(res$profile_P,'BH');res$score_BH=p.adjust(res$score_P,'BH')
+print(res)
+write.csv(res,'sets.csv',row.names=FALSE)
+ss=cbind(s,TMM=y$samples$norm.factors)
+for(k in names(sets)){Z=L[sets[[k]],];ss[[k]]=colMeans(Z-rowMeans(Z))}
+for(gene in c(panel,'Grem1','Gpx3','Igfbp7','Apod'))ss[[gene]]=ab[x$gene==gene,]
+write.csv(ss,'mouse_scores.csv',row.names=FALSE)
+j=which(P|B|x$gene%in%c('Grem1','Igfbp7'))
+m=match(x$feature_id[j],de$feature_id)
+r=cbind(x[j,1:2],panel=P[j],shared=C[j],published=B[j],tested=keep[j],D0=rowMeans(ab[j,g=='D0']),early=rowMeans(ab[j,g=='D1+D2']),D5=rowMeans(ab[j,g=='D5']),D3=rowMeans(ab[j,g=='D3']),de[m,c('P','FDR','adjusted_FDR')])
+write.csv(r,'marker_summary.csv',row.names=FALSE,na='')
+print(r[r$panel,])
+print(colSums(de[,grepl('FDR',names(de))]<0.05))
+print(ss[,c('mouse','Grem1','Gpx3','Dcn','shared_nonpanel')])

@@ -1,0 +1,24 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>D0–D5 | Gene and pathway results</title>
+<style>body{max-width:1100px;margin:3% auto;padding:0 16px;color:#17364b;background:#f6f8f8;font:16px/1.5 system-ui}h1{line-height:1.1}table{width:100%;border-collapse:collapse;background:white}th,td{padding:7px;text-align:right;border-bottom:1px solid #dce4e7}th:first-child,td:first-child{text-align:left}th{background:#18394e;color:white}select,input{font:inherit;padding:6px;max-width:100%;margin:4px 0}b,a{color:#006d66}img{max-width:100%}section{overflow:auto}p{max-width:940px}small{color:#526672}</style>
+Time course　 GSE303705　/　v1.5
+<h1>Gene expression after irradiation</h1>
+<p>Mouse-level pseudobulk counts. MENs contribute 3, 3, 2 and 2 mice across D0, D1+D2, D3 and D5. NENs contribute 5, 5, 3 and 3. Each group contains different animals. Calls are conditional on neuronal identity.</p>
+<select id="cell"><option>MEN</option><option>NEN</option></select>
+<select id="contrast"><option value="D5_vs_D0">D5 vs D0</option><option value="">Global gene test</option></select>
+<select id="model"><option>Primary</option><option>Array adjusted</option></select>
+<input id="find" placeholder="Gene name or feature ID">
+<h2>Genes</h2><p>Feature is the reference gene identifier. Log₂ fold change is the first group minus the second on a log scale. D1+D2 pools two early days. The global test has no single fold change. P is unadjusted. FDR is the Benjamini–Hochberg adjusted P value within the selected class, design and test. Prior global FDR uses the refit excluding D5. Bold indicates FDR or q below 0.05. A dash (—) means unavailable or inapplicable. CPM denotes counts per million assigned UMIs.</p><div id="label"></div><section id="genes"></section>
+<h2>Exploratory pathways</h2><p>Directional fry tests use at least three expressed genes per set. BH adjustment covers both classes and six comparisons within each model. Genes counts retained genes in each set. Direction describes the first group relative to the second. P is nominal and q is the adjusted P value. Prior q uses the refit excluding D5. A dash (—) denotes an unavailable test.</p><section id="sets"></section>
+<h2>Individual mice</h2><img src="expression.png" alt="Expression in CPM for four selected genes per class"><p><a href="examples.csv">Spatial examples</a> · <a href="significant_tests.csv">Gene tests with FDR below 0.05</a> · <a href="pathway_history.csv">Pathways with prior q values</a> · <a href="coverage.csv">Set coverage</a></p>
+<script>
+const db=PAYLOAD,$=id=>document.getElementById(id),fmt=v=>v==null||v===''?'—':Number(v).toPrecision(3),q=v=>v&&+v<.05?'<b>'+fmt(v)+'</b>':fmt(v);
+function table(h,rows){return '<table><tr>'+h.map(t=>'<th>'+t+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</table>'}
+for(let x of new Set(db.paths.map(r=>r.comparison)))if(x!='D5_vs_D0')$('contrast').add(new Option(x.replace('_vs_',' vs '),x))
+function draw(){
+let k=$('cell').value,c=$('contrast').value,a=$('model').value==='Array adjusted',p=a?'adjusted_':'',s=c?'_'+c:'',t=$('find').value.toLowerCase(),f=p+'FDR'+s;
+let g=db[k].filter(r=>(r.gene+' '+r.feature_id).toLowerCase().includes(t)).sort((x,y)=>x[f]-y[f]||x[p+'P'+s]-y[p+'P'+s]);
+$('label').innerHTML='Showing '+Math.min(g.length,40)+' of '+g.length+' tested matches · '+g.filter(r=>+r[f]<.05).length+' at FDR &lt; 0.05 · <a href="'+k+'/all_tested.csv">All tests</a> · <a href="'+k+'/mouse_CPM.csv">CPM by mouse</a>';
+$('genes').innerHTML=table(['Gene','Feature','log₂ fold change','P','FDR','Prior global FDR'],g.slice(0,40).map(r=>[r.gene,r.feature_id,fmt(r[p+'logFC'+s]),fmt(r[p+'P'+s]),q(r[f]),q(r[a?'priorAdjusted':'prior'])]));
+$('sets').innerHTML=c?table(['Set','Genes','Direction','P','q','Prior q'],db.paths.filter(r=>r.cell===k&&r.comparison===c&&r.array_adjusted===(a?'TRUE':'FALSE')).sort((x,y)=>x.PValue-y.PValue).map(r=>[r.set.replaceAll('_',' '),r.NGenes,r.Direction,fmt(r.PValue),q(r.q),q(r.previous_q)])):'Choose a pairwise comparison to see pathway tests.'}
+for(let id of ['cell','contrast','find','model'])$(id).oninput=draw;draw()
+</script></html>

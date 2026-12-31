@@ -1,0 +1,92 @@
+# Custom full-array read count: native read preparation, barcode correction and probe/UMI counting.
+# No imaging pipeline, slide registration, tissue filtering, or cell assignment.
+@include "spatial_rna_counter_prep.mro"
+@include "spatial_rna_counter.mro"
+
+pipeline REMAINING_ARRAY_READS_V1(
+    in  string      sample_id,
+    in  SampleDef[] sample_def,
+    in  path        reference_path,
+    in  csv         probe_set,
+    out h5          raw_feature_bc_matrix_h5,
+    out json        native_count_summary,
+    out smf.json    sequencing_metrics,
+    out csv         per_barcode_metrics,
+    out csv         barcode_correction_csv,
+    out bi.bincode  barcode_index,
+    out string      visium_hd_slide_name,
+    out map<ChemistryDef> chemistry_defs,
+)
+{
+    call SPATIAL_RNA_COUNTER_PREP(
+        sample_id            = self.sample_id,
+        sample_def           = self.sample_def,
+        chemistry            = "SPATIAL-HD-v1",
+        custom_chemistry_def = null,
+        reference_path       = self.reference_path,
+        r1_length            = null,
+        r2_length            = 50,
+        is_pd                = false,
+        allowed_chems        = ["SPATIAL-HD-v1"],
+        v1_pattern_fix_args  = null,
+        target_set           = self.probe_set,
+    )
+
+    call SPATIAL_MATRIX_COMPUTER(
+        sample_id             = self.sample_id,
+        target_set            = self.probe_set,
+        target_set_name       = "Visium_Mouse_Transcriptome_Probe_Set_v2.0_mm10-2020-A",
+        chunks                = SPATIAL_RNA_COUNTER_PREP.chunks,
+        chemistry_defs        = SPATIAL_RNA_COUNTER_PREP.chemistry_defs,
+        reference_path        = self.reference_path,
+        subsample_rate        = null,
+        initial_reads         = null,
+        r1_length             = null,
+        r2_length             = 50,
+        trim_polya_min_score  = null,
+        trim_tso_min_score    = null,
+        no_bam                = true,
+        filter_probes         = true,
+        aligner               = "hurtle",
+        minimap_preset        = null,
+        is_pd                 = false,
+        feature_reference     = null,
+        is_antibody_only      = SPATIAL_RNA_COUNTER_PREP.is_antibody_only,
+        include_introns       = true,
+        feature_config        = null,
+        v1_pattern_fix_params = SPATIAL_RNA_COUNTER_PREP.v1_pattern_fix_params,
+        barcode_index_output  = SPATIAL_RNA_COUNTER_PREP.barcode_index_output,
+        cell_annotation_model = null,
+        tenx_cloud_token_path = null,
+    )
+
+    return (
+        raw_feature_bc_matrix_h5 = SPATIAL_MATRIX_COMPUTER.matrix_computer_outs.raw_gene_bc_matrices_h5,
+        native_count_summary     = SPATIAL_MATRIX_COMPUTER.matrix_computer_outs.summary,
+        sequencing_metrics       = SPATIAL_MATRIX_COMPUTER.matrix_computer_outs.sequencing_metrics,
+        per_barcode_metrics      = SPATIAL_MATRIX_COMPUTER.matrix_computer_outs.per_barcode_metrics,
+        barcode_correction_csv   = SPATIAL_MATRIX_COMPUTER.matrix_computer_outs.barcode_correction_csv,
+        barcode_index            = SPATIAL_MATRIX_COMPUTER.matrix_computer_outs.barcode_index,
+        visium_hd_slide_name     = SPATIAL_RNA_COUNTER_PREP.visium_hd_slide_name,
+        chemistry_defs           = SPATIAL_RNA_COUNTER_PREP.chemistry_defs,
+    )
+}
+
+call REMAINING_ARRAY_READS_V1(
+    sample_id      = "GSM9134407_full_reads_v1",
+    reference_path = "__reference_path__",
+    probe_set      = "__probe_set__",
+    sample_def     = [{
+        fastq_mode:     "ILMN_BCL2FASTQ",
+        gem_group:      1,
+        lanes:          null,
+        library_type:   "Gene Expression",
+        r1_length:      null,
+        r2_length:      50,
+        read_path:      "__read_path__",
+        sample_indices: ["any"],
+        sample_names:   ["SRR34726582", "SRR34726585"],
+        subsample_rate: null,
+        fastq_id:       null,
+    }],
+)

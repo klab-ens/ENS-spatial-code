@@ -1,0 +1,117 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Ganglion boundary review · __COUNT__ fields</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0f1d2c;color:#eaf2f5;font:15px/1.42 system-ui}main{max-width:1520px;margin:auto;padding:18px}header,section{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px}h2{font-size:21px;margin:0 auto 0 0}button,select,textarea{background:#22384b;color:inherit;border:1px solid #456077;padding:8px;border-radius:7px;font:inherit}button{cursor:pointer}button:hover,button.on{background:#42617c}button#save,.yes.on{background:#087567}button.no.on{background:#a33b4b}aside{background:#172b3e;padding:14px;border-radius:10px}article{display:grid;grid-template-columns:1fr 305px;gap:16px}canvas{width:100%;background:#0a1723;touch-action:none;display:block;cursor:crosshair}small,p{color:#bed2e1}p{margin:8px 0 14px}textarea,aside select{width:100%}label{display:block;padding:5px 0}#status{color:#ffd381}b{color:#7ee7db}.layer{margin:8px 0}input{accent-color:#27c7ae}#view{min-width:0}#info{font-variant-numeric:tabular-nums}@media(max-width:850px){article{display:block}main{padding:8px}}
+</style><main><header><h2>Ganglion review　 /　__COUNT__ locations</h2><span id="progress"></span><button id="importer">Resume file</button><input hidden id="upload" type=file accept=".geojson,.json"><button id="save">Export GeoJSON</button></header>
+<section><button id="prev">←</button><select id="pick"></select><button id="next">→</button><button id="yes" class="yes">Accept</button><button id="no" class="no">Reject</button><button id="pending">Pending</button><span id="status"></span></section>
+<article><div id="view"><section><button id="undo">Undo</button><button id="reset">Restore draft</button><button id="draw">Redraw</button><button id="add">Add outline</button><button id="finish" hidden>Finish</button><button id="cancel" hidden>Cancel</button><button id="minus">−</button><button id="plus">+</button><button id="fit">Full field</button><button id="plain">H&E only</button></section>
+<canvas id="cv" width=1440 height=960></canvas>
+<p>Drag a white handle to reshape. Click an edge to insert a handle. Right-click a handle to remove it. Drag the background to pan. Scroll to zoom. Click an outline to select it.</p></div>
+<aside><b id="name"></b><p id="note"></p>
+<select id="part"></select><button id="remove" style="margin-top:6px">Remove extra outline</button>
+<div class="layer">
+<label style="color:#45f2ff"><input id="panel" type=checkbox checked> Original neuronal panel</label>
+<label style="color:#ffb966"><input id="extra" type=checkbox> Additional neuronal markers</label>
+<label style="color:#ffed6a"><input id="hu" type=checkbox checked> Highlight Elavl2/3/4</label>
+<label style="color:#b6fc80"><input id="glia" type=checkbox> Glial context</label>
+<label><input id="handles" type=checkbox checked> Editing handles</label>
+<label><input id="peaks" type=checkbox> Field centers</label>
+<select id="gene"></select><label>Spot size <input type=range min=1 max=5 value=2.6 step=.2 id="size"></label></div>
+<b>Inside selected outline</b><p id="info"></p>
+<textarea rows=2 id="notes" placeholder="Review notes"></textarea>
+<small>Green is editable. Drafts start at the approved boundaries. Decisions apply to the location. Edits return it to pending. Export before closing. Counts are local, without expansion or assignment.</small></aside></article></main>
+<script>
+const D=DATA_HERE,hash='HASH_HERE', $=id=>document.getElementById(id),cv=$('cv'),c=cv.getContext('2d'),cp=x=>JSON.parse(JSON.stringify(x))
+let state=D.map(r=>({rings:[cp(r.draft)],decision:'pending',notes:''})),idx=0,part=0,z=4,cx=200,cy=200,im,drag=null,plain=false,buf=null,mode='',historyStack=D.map(()=>[])
+const R=()=>D[idx],S=()=>state[idx],ring=()=>S().rings[part],dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),screen=([x,y])=>[720+(x-cx)*z,480+(y-cy)*z]
+function pos(e){let b=cv.getBoundingClientRect();return [cx+((e.clientX-b.left)*1440/b.width-720)/z,cy+((e.clientY-b.top)*960/b.height-480)/z]}
+function inside([x,y],v){let t=false;for(let i=0,j=v.length-1;i<v.length;j=i++){let [u,w]=v[i],[a,b]=v[j];if((w>y)!=(b>y)&&x<(a-u)*(y-w)/(b-w)+u)t=!t}return t}
+function cross(a,b,c){return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])}
+function hit(a,b,c,d){return cross(a,b,c)*cross(a,b,d)<=0&&cross(c,d,a)*cross(c,d,b)<=0&&[0,1].every(k=>Math.max(a[k],b[k])>=Math.min(c[k],d[k])&&Math.max(c[k],d[k])>=Math.min(a[k],b[k]))}
+function edges(a){return a.map((p,i)=>[p,a[(i+1)%a.length]])}
+function valid(v){if(!v||v.length<3||v.some(p=>p.length!==2||!p.every(x=>Number.isFinite(x)&&x>=0&&x<=400)))return false
+let E=edges(v);return Math.abs(E.reduce((s,[a,b])=>s+cross([0,0],a,b),0))>0.001&&!E.some(([a,b],i)=>dist(a,b)<.01||E.some(([p,q],j)=>j>i+1&&!(i===0&&j===E.length-1)&&hit(a,b,p,q)))}
+function collide(a,b){return inside(a[0],b)||inside(b[0],a)||edges(a).some(([p,q])=>edges(b).some(([x,y])=>hit(p,q,x,y)))}
+function good(rs,r){return rs.length&&rs.every((v,i)=>valid(v)&&![...rs.slice(0,i),...r.existing].some(b=>collide(v,b)))}
+function project(v,h){return v.map(([x,y])=>{let a=h.map(([p,q,t])=>p*x+q*y+t);return [a[0]/a[2],a[1]/a[2]]})}
+function refresh(){
+ let s=S();$('pick').innerHTML='';D.forEach((r,i)=>$('pick').add(new Option(({accepted:'✓ ',rejected:'× ',pending:'○ '})[state[i].decision]+r.id+' · '+r.day,i)))
+ $('pick').value=idx;$('progress').textContent=state.filter(x=>x.decision!='pending').length+' / __COUNT__ reviewed'
+ $('part').innerHTML='';s.rings.forEach((_,i)=>$('part').add(new Option('Outline '+(i+1),i)));$('part').value=part;$('remove').disabled=!part
+ for(let [id,v] of [['yes','accepted'],['no','rejected'],['pending','pending']])$(id).classList.toggle('on',s.decision===v)
+ $('status').textContent=buf?'Click around the boundary, then Finish.':s.decision
+ $('finish').hidden=$('cancel').hidden=!buf
+ for(let id of ['pick','next','prev','yes','no','pending','reset','part','add','draw','save','importer'])$(id).disabled=!!buf
+ $('remove').disabled=!!buf||!part
+ $('plain').textContent=plain?'Show overlay':'H&E only';paint()
+}
+function paint(){
+ let r=R();c.fillStyle='#0b1622';c.fillRect(0,0,1440,960)
+ if(im&&im.naturalWidth)c.drawImage(im,...screen([-.5,-.5]),400*z,400*z)
+ function dot(p,size,col){c.beginPath();c.arc(...screen(p),size,0,7);c.fillStyle=col;c.fill();c.lineWidth=1.6;c.strokeStyle='#0b1525';c.stroke()}
+ function line(v,col,dashed,close=true){c.beginPath();for(let t of v)c.lineTo(...screen(t));if(close)c.closePath();c.setLineDash(dashed?[10,8]:[]);c.lineWidth=6;c.strokeStyle='#122232';c.stroke();c.lineWidth=3;c.strokeStyle=col;c.stroke();c.setLineDash([])}
+ let total=r.genes.map(()=>0)
+ for(let [x,y,g,n] of r.points){
+ if(inside([x,y],ring()))total[g]+=n
+ if(plain)continue
+ if($('gene').value!=='all'?g!=+$('gene').value:!$(g<9?'panel':g<27?'extra':'glia').checked)continue
+ dot([x,y],Math.max(4,Math.min(17,z*+$('size').value*.72*Math.sqrt(n))),g<9?($('hu').checked&&[4,5,6].includes(g)?'#ffe738':'#26eaff'):g<27?'#ff9329':'#baff68')}
+ if(!plain){
+ if($('peaks').checked)for(let p of [[200,200],r.companion].filter(Boolean)){c.beginPath();c.arc(...screen(p),15,0,7);c.strokeStyle='white';c.lineWidth=3;c.stroke()}
+ for(let v of r.existing)line(v,'white',true)
+ S().rings.forEach((v,i)=>{if(buf&&mode==='draw'&&part===i)return;line(v,i===part?'#61ff96':'#aad2fb',false);if(part===i&&!buf&&$('handles').checked)for(let p of v)dot(p,8,'white')})
+ if(buf){line(buf,'#fff39d',false,false);buf.forEach(p=>dot(p,7,'#fff39d'))}}
+ c.fillStyle='#142434';c.fillRect(18,881,Math.max(103,(20/r.mpp)*z+24),65);c.fillStyle='white';c.fillRect(30,926,(20/r.mpp)*z,5);c.font='24px system-ui';c.fillText('20 µm',30,913)
+ $('info').textContent=total.map((v,i)=>v?r.genes[i]+' '+v:'').filter(Boolean).join(' · ')||'No detected sites'
+}
+function load(i){
+idx=(i+D.length)%D.length;part=0;cx=R().companion?220:200;cy=200;z=4.4;plain=false
+$('name').textContent=R().animal+' · '+R().day+' · '+R().id
+$('note').textContent='Offset ('+R().dx+', '+R().dy+') µm'
+$('notes').value=S().notes;im=new Image();im.onload=paint;im.src='data:image/jpeg;base64,'+R().tile;refresh()}
+function commit(rs){
+if(!good(rs,R())){alert('Check for crossing edges, overlaps or points outside the image.');paint();return false}
+historyStack[idx].push(cp(S()));S().rings=rs;S().decision='pending';part=Math.min(part,rs.length-1);refresh();return true}
+$('gene').add(new Option('All enabled layers','all'))
+R().genes.forEach((g,i)=>$('gene').add(new Option(g,i)))
+for(let k of ['gene','size','panel','extra','hu','glia','handles','peaks'])$(k).oninput=paint
+$('prev').onclick=()=>load(idx-1);$('next').onclick=()=>load(idx+1);$('pick').onchange=e=>load(+e.target.value)
+$('part').onchange=e=>{part=+e.target.value;refresh()}
+$('notes').oninput=e=>S().notes=e.target.value
+for(let [k,v] of Object.entries({yes:'accepted',no:'rejected',pending:'pending'}))$(k).onclick=()=>{historyStack[idx].push(cp(S()));S().decision=v;refresh()}
+$('plain').onclick=()=>{plain=!plain;refresh()}
+$('undo').onclick=()=>{if(buf)buf.pop();else if(historyStack[idx].length){state[idx]=historyStack[idx].pop();part=0}refresh()}
+$('reset').onclick=()=>commit([cp(R().draft)])
+$('remove').onclick=()=>commit(S().rings.filter((_,i)=>i!==part))
+for(let k of ['draw','add'])$(k).onclick=()=>{plain=false;buf=[];mode=k;refresh()}
+$('cancel').onclick=()=>{buf=null;refresh()}
+$('finish').onclick=()=>{let rs=cp(S().rings),i=mode==='add'?rs.length:part;rs[i]=buf;if(commit(rs)){buf=null;part=i;refresh()}}
+function zoom(f,p=[cx,cy]){let t=Math.min(32,Math.max(2,z*f));cx=p[0]+(cx-p[0])*z/t;cy=p[1]+(cy-p[1])*z/t;z=t;paint()}
+$('fit').onclick=()=>{cx=cy=200;z=2.35;paint()}
+$('plus').onclick=()=>zoom(1.3);$('minus').onclick=()=>zoom(1/1.3)
+cv.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.16:1/1.16,pos(e))}
+const handle=p=>$('handles').checked?ring().findIndex(q=>dist(p,q)*z<17):-1
+cv.oncontextmenu=e=>{e.preventDefault();if(plain||buf)return;let i=handle(pos(e));if(i>=0){let rs=cp(S().rings);rs[part].splice(i,1);commit(rs)}}
+cv.onpointerdown=e=>{
+if(e.button||drag)return
+let p=pos(e)
+if(buf&&!plain){buf.push(p);paint();return}
+cv.setPointerCapture(e.pointerId)
+let i=plain?-1:handle(p)
+if(i>=0){drag={i,old:cp(S().rings)};return}
+if(!plain){
+for(let [j,[a,b]] of edges(ring()).entries()){
+let [x,y]=b.map((v,k)=>v-a[k]),t=((p[0]-a[0])*x+(p[1]-a[1])*y)/(x*x+y*y)
+if(t>0&&t<1&&dist(p,[a[0]+t*x,a[1]+t*y])*z<11){let rs=cp(S().rings);rs[part].splice(j+1,0,p);commit(rs);return}}
+let j=S().rings.findIndex(v=>inside(p,v));if(j>=0){part=j;refresh()}}
+drag={p}}
+cv.onpointermove=e=>{if(!drag)return;let p=pos(e);if(drag.old)ring()[drag.i]=p;else{cx+=drag.p[0]-p[0];cy+=drag.p[1]-p[1]}paint()}
+cv.onpointerup=e=>{let d=drag;drag=null;if(d?.old){let rs=S().rings;S().rings=d.old;if(JSON.stringify(rs)!==JSON.stringify(d.old))commit(rs)}}
+cv.onpointercancel=()=>{if(drag?.old)S().rings=drag.old;drag=null;paint()}
+function pack(){return {type:'FeatureCollection',dataset_hash:hash,review_state:state,features:state.flatMap((s,i)=>s.rings.map((v,j)=>{
+let a=project(v,D[i].H);a.push(a[0]);return {type:'Feature',properties:{...D[i].meta,outline_index:j+1,review_decision:s.decision,notes:s.notes,geometry_edited:!!j||JSON.stringify(v)!==JSON.stringify(D[i].draft)},geometry:{type:'Polygon',coordinates:[a]}}}))}}
+$('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(pack())],{type:'application/geo+json'}));a.download='__MOUSE__-boundaries-'+Date.now()+'.geojson';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
+$('importer').onclick=()=>$('upload').click()
+function resume(f){let s=f.review_state;if(f.dataset_hash!==hash||s.length!==D.length||!s.every((x,i)=>good(x.rings,D[i])&&['accepted','rejected','pending'].includes(x.decision)))throw Error();state=s;historyStack=D.map(()=>[]);load(Math.max(0,s.findIndex(x=>x.decision==='pending')))}
+$('upload').onchange=async e=>{try{resume(JSON.parse(await e.target.files[0].text()))}catch{alert('Choose a review exported by this editor.')}e.target.value=''}
+load(0)
+</script></html>
